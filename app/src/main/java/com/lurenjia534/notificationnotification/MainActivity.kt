@@ -1,6 +1,10 @@
 package com.lurenjia534.notificationnotification
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -31,12 +35,14 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -59,30 +65,51 @@ const val TITLE_KEY = "title"
 const val CONTENT_KEY = "content"
 
 class MainActivity : ComponentActivity() {
+    private var needsExactAlarmPermission by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         HistoryCleanupJob.updateSchedule(this, NotificationHistory(this).cleanupSettings().enabled)
+        scheduleNotificationRefresh(this)
         setContent {
             NotificationNotificationTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AppUI()
+                    AppUI(
+                        onEnableDailyRefresh = if (needsExactAlarmPermission) {
+                            { openExactAlarmSettings() }
+                        } else {
+                            null
+                        },
+                    )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        needsExactAlarmPermission = !canScheduleNotificationRefresh(this)
+    }
+
+    private fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val appUri = Uri.fromParts("package", packageName, null)
+            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appUri))
         }
     }
 }
 
 @Composable
-@Preview
-fun AppUI() {
+fun AppUI(onEnableDailyRefresh: (() -> Unit)? = null) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val historyStore = remember(context) { NotificationHistory(context) }
     var history by remember(historyStore) { mutableStateOf(historyStore.read()) }
     var cleanupSettings by remember(historyStore) { mutableStateOf(historyStore.cleanupSettings()) }
+    var showNotificationLog by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -106,28 +133,47 @@ fun AppUI() {
         },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            NotificationForm { title, content ->
+            NotificationForm(onEnableDailyRefresh) { title, content ->
                 historyStore.add(title, content)
                 sendNotification(context, title, content)
             }
-            IconButton(
+            Row(
                 modifier = Modifier
                     .align(AbsoluteAlignment.TopRight)
                     .padding(8.dp),
-                onClick = {
+                horizontalArrangement = Arrangement.Absolute.Right,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = {
+                    focusManager.clearFocus()
+                    showNotificationLog = true
+                }) {
+                    Icon(painterResource(R.drawable.ic_notification_log), contentDescription = "日志")
+                }
+                IconButton(onClick = {
                     focusManager.clearFocus()
                     history = historyStore.read()
                     scope.launch { drawerState.open() }
-                },
-            ) {
-                Icon(painterResource(R.drawable.ic_history), contentDescription = "历史")
+                }) {
+                    Icon(painterResource(R.drawable.ic_history), contentDescription = "历史")
+                }
             }
         }
+    }
+
+    if (showNotificationLog) {
+        NotificationLogDialog(onDismiss = { showNotificationLog = false })
     }
 }
 
 @Composable
-private fun NotificationForm(onSubmit: (String, String) -> Unit) {
+@Preview
+private fun AppUIPreview() {
+    AppUI()
+}
+
+@Composable
+private fun NotificationForm(onEnableDailyRefresh: (() -> Unit)?, onSubmit: (String, String) -> Unit) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     Column(
@@ -242,6 +288,14 @@ private fun NotificationForm(onSubmit: (String, String) -> Unit) {
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(text = "确定", fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+                if (onEnableDailyRefresh != null) {
+                    TextButton(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        onClick = onEnableDailyRefresh,
+                    ) {
+                        Text("授权精确闹钟，开启早上 8 点刷新")
                     }
                 }
                 Spacer(modifier = Modifier.height(20.dp))

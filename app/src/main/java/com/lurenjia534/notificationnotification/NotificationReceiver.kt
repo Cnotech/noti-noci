@@ -6,14 +6,9 @@ import android.content.Intent
 
 class NotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // 从 SharedPreferences 获取之前的通知内容
-        val sharedPreferences =
-            context.getSharedPreferences(PREF_KEY, Context.MODE_PRIVATE)
-        val title = sharedPreferences.getString(TITLE_KEY, null)
-        val message = sharedPreferences.getString(CONTENT_KEY, null)
-
-        if (title != null && message != null) {
-            sendNotification(context, title, message)
+        NotificationLog(context).record("收到系统的通知移除回调")
+        if (postSavedNotification(context, "恢复通知")) {
+            scheduleNotificationRefresh(context)
         }
 
     }

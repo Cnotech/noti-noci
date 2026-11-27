@@ -39,6 +39,7 @@ fun clearNotification(context: Context) {
     clear(context)
     val notificationManager = NotificationManagerCompat.from(context)
     notificationManager.cancelAll()
+    NotificationLog(context).record("已手动清除当前通知")
     cancelNotificationRefresh(context)
     backHome(context)
 }
@@ -50,6 +51,7 @@ fun sendNotification(context: Context, title: String, message: String) {
     // 检查通知权限是否开启
     val areNotificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
     if (!areNotificationsEnabled) {
+        NotificationLog(context).record("手动发布受阻，应用通知权限未开启")
         AlertDialog.Builder(context)
             .setTitle("请打开通知权限")
             .setMessage("需要获取通知权限才能正常运行，点击确定跳转到设置界面")
@@ -63,9 +65,30 @@ fun sendNotification(context: Context, title: String, message: String) {
         return
     }
 
-    val notificationManager = ContextCompat.getSystemService(
-        context, NotificationManager::class.java
-    ) as NotificationManager
+    postNoteNotification(context, title, message, "手动发布")
+    scheduleNotificationRefresh(context)
+    backHome(context)
+}
+
+internal fun postSavedNotification(context: Context, action: String): Boolean {
+    val preferences = context.getSharedPreferences(PREF_KEY, Context.MODE_PRIVATE)
+    val title = preferences.getString(TITLE_KEY, null)
+    val message = preferences.getString(CONTENT_KEY, null)
+    if (title == null || message == null) {
+        NotificationLog(context).record("$action 已跳过，没有保存的通知")
+        return false
+    }
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+        NotificationLog(context).record("$action 受阻，应用通知权限未开启")
+        return false
+    }
+
+    return postNoteNotification(context, title, message, action)
+}
+
+private fun postNoteNotification(context: Context, title: String, message: String, action: String): Boolean {
+    val notificationManager = context.getSystemService(NotificationManager::class.java)
+    val log = NotificationLog(context)
 
     // 创建一个通知通道
     val channelId = "Notice_Memo"
@@ -74,6 +97,10 @@ fun sendNotification(context: Context, title: String, message: String) {
         channelId, channelName, NotificationManager.IMPORTANCE_HIGH
     )
     notificationManager.createNotificationChannel(channel)
+    if (notificationManager.getNotificationChannel(channelId)?.importance == NotificationManager.IMPORTANCE_NONE) {
+        log.record("$action 受阻，通知渠道已关闭")
+        return false
+    }
 
     // 配置通知点击意图
     val notificationIntent = Intent(context, MainActivity::class.java)
@@ -94,6 +121,7 @@ fun sendNotification(context: Context, title: String, message: String) {
     val notification = NotificationCompat.Builder(context, channelId)
         .setContentTitle(title)
         .setContentText(message)
+        .setWhen(System.currentTimeMillis())
         .setSmallIcon(R.drawable.ic_launcher_foreground) // 设置通知图标
         .setPriority(NotificationCompat.PRIORITY_HIGH) // 设置优先级
         .setOngoing(true)
@@ -101,10 +129,12 @@ fun sendNotification(context: Context, title: String, message: String) {
         .setDeleteIntent(deleteIntent)
         .build()
 
-    // 显示通知
-    notificationManager.notify(NOTE_NOTIFICATION_ID, notification)
-    scheduleNotificationRefresh(context)
-
-    // 返回桌面
-    backHome(context)
+    try {
+        notificationManager.notify(NOTE_NOTIFICATION_ID, notification)
+    } catch (_: SecurityException) {
+        log.record("$action 失败，系统拒绝发布通知")
+        return false
+    }
+    log.record("$action 已提交给系统")
+    return true
 }
