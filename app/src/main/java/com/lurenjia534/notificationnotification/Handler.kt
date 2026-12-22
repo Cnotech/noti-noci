@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 internal const val NOTE_NOTIFICATION_ID = 1001
+internal const val NOTE_CHANNEL = "Notice_Memo"
 
 private fun save(context: Context, title: String, message: String) {
     val sharedPreferences = context.getSharedPreferences(PREF_KEY, Context.MODE_PRIVATE)
@@ -38,7 +39,7 @@ fun read(context: Context, key: String): String {
 fun clearNotification(context: Context) {
     clear(context)
     val notificationManager = NotificationManagerCompat.from(context)
-    notificationManager.cancelAll()
+    notificationManager.cancel(NOTE_NOTIFICATION_ID)
     NotificationLog(context).record("已手动清除当前通知")
     cancelNotificationRefresh(context)
     backHome(context)
@@ -47,6 +48,7 @@ fun clearNotification(context: Context) {
 fun sendNotification(context: Context, title: String, message: String) {
     // 保存通知内容
     save(context, title, message)
+    scheduleNotificationRefresh(context)
 
     // 检查通知权限是否开启
     val areNotificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -66,11 +68,14 @@ fun sendNotification(context: Context, title: String, message: String) {
     }
 
     postNoteNotification(context, title, message, "手动发布")
-    scheduleNotificationRefresh(context)
     backHome(context)
 }
 
-internal fun postSavedNotification(context: Context, action: String): Boolean {
+internal fun postSavedNotification(
+    context: Context,
+    action: String,
+    cancelBeforePosting: Boolean = false,
+): Boolean {
     val preferences = context.getSharedPreferences(PREF_KEY, Context.MODE_PRIVATE)
     val title = preferences.getString(TITLE_KEY, null)
     val message = preferences.getString(CONTENT_KEY, null)
@@ -83,16 +88,28 @@ internal fun postSavedNotification(context: Context, action: String): Boolean {
         return false
     }
 
-    return postNoteNotification(context, title, message, action)
+    return postNoteNotification(context, title, message, action, cancelBeforePosting)
 }
 
-private fun postNoteNotification(context: Context, title: String, message: String, action: String): Boolean {
+internal fun postNoteNotification(
+    context: Context,
+    title: String,
+    message: String,
+    action: String,
+    cancelBeforePosting: Boolean = false,
+    reminder: PeriodicReminder? = null,
+    silent: Boolean = false,
+): Boolean {
     val notificationManager = context.getSystemService(NotificationManager::class.java)
     val log = NotificationLog(context)
+    if (!notificationManager.areNotificationsEnabled()) {
+        log.record("$action 受阻，应用通知权限未开启")
+        return false
+    }
 
     // 创建一个通知通道
-    val channelId = "Notice_Memo"
-    val channelName = "Notice_Memo"
+    val channelId = NOTE_CHANNEL
+    val channelName = NOTE_CHANNEL
     val channel = NotificationChannel(
         channelId, channelName, NotificationManager.IMPORTANCE_HIGH
     )
@@ -103,14 +120,21 @@ private fun postNoteNotification(context: Context, title: String, message: Strin
     }
 
     // 配置通知点击意图
-    val notificationIntent = Intent(context, MainActivity::class.java)
+    val notificationIntent = Intent(context, MainActivity::class.java).apply {
+        if (reminder != null) {
+            setAction(OPEN_REMINDER)
+            data = reminder.uri()
+        }
+        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
     val contentIntent = PendingIntent.getActivity(
         context, 0, notificationIntent,
         PendingIntent.FLAG_IMMUTABLE
     )
 
     // 配置通知删除意图
-    val deleteIntent = PendingIntent.getBroadcast(
+    val deleteIntent = if (reminder != null) reminder.broadcast(context, RESTORE_REMINDER)
+    else PendingIntent.getBroadcast(
         context,
         0,
         Intent(context, NotificationReceiver::class.java),
@@ -127,10 +151,18 @@ private fun postNoteNotification(context: Context, title: String, message: Strin
         .setOngoing(true)
         .setContentIntent(contentIntent)
         .setDeleteIntent(deleteIntent)
+        .apply {
+            if (reminder != null) {
+                setSubText("周期提醒")
+                setSilent(silent)
+                addAction(R.drawable.ic_launcher_foreground, "完成本次", reminder.broadcast(context, COMPLETE_REMINDER))
+            }
+        }
         .build()
 
     try {
-        notificationManager.notify(NOTE_NOTIFICATION_ID, notification)
+        if (cancelBeforePosting) notificationManager.cancel(reminder?.id, NOTE_NOTIFICATION_ID)
+        notificationManager.notify(reminder?.id, NOTE_NOTIFICATION_ID, notification)
     } catch (_: SecurityException) {
         log.record("$action 失败，系统拒绝发布通知")
         return false

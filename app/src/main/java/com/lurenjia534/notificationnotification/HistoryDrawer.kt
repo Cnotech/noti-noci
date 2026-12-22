@@ -2,11 +2,9 @@ package com.lurenjia534.notificationnotification
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -16,7 +14,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.Icon
@@ -75,6 +77,8 @@ internal fun HistoryDrawer(
             gesturesEnabled = drawerState.isOpen,
             drawerContent = {
                 ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.background,
+                    drawerTonalElevation = 0.dp,
                     modifier = Modifier
                         .widthIn(max = DrawerDefaults.MaximumDrawerWidth)
                         .fillMaxWidth(0.9f),
@@ -83,6 +87,7 @@ internal fun HistoryDrawer(
                         HistoryList(
                             history = history,
                             drawerOpen = drawerState.isOpen,
+                            onBack = { scope.launch { drawerState.close() } },
                             onClear = onClear,
                             onDelete = onDelete,
                             onOpenCleanupSettings = { showCleanupSettings = true },
@@ -111,34 +116,33 @@ internal fun HistoryDrawer(
 private fun HistoryList(
     history: List<HistoryEntry>,
     drawerOpen: Boolean,
+    onBack: () -> Unit,
     onClear: () -> Unit,
     onDelete: (String) -> Unit,
     onOpenCleanupSettings: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "历史记录",
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge,
-        )
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    PageHeader("历史记录", onBack) {
         IconButton(onClick = onOpenCleanupSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "历史自动清理设置")
+            Icon(Icons.Default.Settings, "历史自动清理设置", tint = Color.White)
         }
-        TextButton(onClick = onClear, enabled = history.isNotEmpty()) {
-            Text("一键清空")
+        if (history.isNotEmpty()) {
+            IconButton(onClick = { confirm = true }) {
+                Icon(Icons.Default.Delete, "清空历史记录", tint = Color.White)
+            }
         }
     }
-
+    if (confirm) {
+        ConfirmRemoval("清空历史记录？", "已发送的通知和周期提醒会保留。", "清空",
+            dismiss = { confirm = false },
+            confirm = {
+                onClear()
+                confirm = false
+            },
+        )
+    }
     if (history.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("暂无历史记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        EmptyListMessage("暂无历史记录") { Icon(painterResource(R.drawable.ic_history), null) }
     } else {
         val now = produceState(ZonedDateTime.now(), drawerOpen) {
             value = ZonedDateTime.now()
@@ -152,14 +156,14 @@ private fun HistoryList(
         val historyByDay = remember(history, zone) { groupHistoryByDay(history, zone) }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             for ((date, entries) in historyByDay) {
                 item(key = "day-$date") {
                     Text(
                         text = formatHistoryDay(date, today),
                         modifier = Modifier
-                            .padding(start = 4.dp, top = 4.dp)
+                            .padding(start = 4.dp, top = 14.dp)
                             .semantics { heading() },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,7 +189,9 @@ private fun HistoryCleanupDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("历史自动清理") },
+        title = { Text("历史自动清理", style = MaterialTheme.typography.titleLarge) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -195,7 +201,7 @@ private fun HistoryCleanupDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("自动清理过期历史")
+                    Text("自动清理过期历史", Modifier.weight(1f))
                     Switch(checked = enabled, onCheckedChange = null)
                 }
                 if (enabled) {
@@ -206,6 +212,7 @@ private fun HistoryCleanupDialog(
                             if (value.all(Char::isDigit)) daysText = value
                         },
                         label = { Text("保留天数") },
+                        shape = MaterialTheme.shapes.small,
                         singleLine = true,
                         isError = daysText.isNotEmpty() && retentionDays == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -214,7 +221,8 @@ private fun HistoryCleanupDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
+                shape = MaterialTheme.shapes.small,
                 onClick = { onSave(HistoryCleanupSettings(enabled, retentionDays ?: settings.retentionDays)) },
                 enabled = !enabled || retentionDays != null,
             ) {

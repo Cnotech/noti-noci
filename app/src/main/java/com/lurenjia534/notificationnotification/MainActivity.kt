@@ -7,56 +7,27 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.outlined.Create
-import androidx.compose.material3.Button
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lurenjia534.notificationnotification.ui.theme.LocalHeaderColor
 import com.lurenjia534.notificationnotification.ui.theme.NotificationNotificationTheme
 import kotlinx.coroutines.launch
 
@@ -66,11 +37,17 @@ const val CONTENT_KEY = "content"
 
 class MainActivity : ComponentActivity() {
     private var needsExactAlarmPermission by mutableStateOf(false)
+    private var reminderLink by mutableStateOf<Uri?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        reminderLink = intent.data.takeIf { intent.action == OPEN_REMINDER }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == OPEN_REMINDER) reminderLink = intent.data
         HistoryCleanupJob.updateSchedule(this, NotificationHistory(this).cleanupSettings().enabled)
-        scheduleNotificationRefresh(this)
         setContent {
             NotificationNotificationTheme {
                 Surface(
@@ -78,11 +55,9 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     AppUI(
-                        onEnableDailyRefresh = if (needsExactAlarmPermission) {
-                            { openExactAlarmSettings() }
-                        } else {
-                            null
-                        },
+                        onEnableExactRefresh = if (needsExactAlarmPermission) ::openExactAlarmSettings else null,
+                        reminderLink = reminderLink,
+                        onLinkHandled = { reminderLink = null },
                     )
                 }
             }
@@ -91,25 +66,35 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        needsExactAlarmPermission = !canScheduleNotificationRefresh(this)
+        needsExactAlarmPermission = !canScheduleExactNotificationRefresh(this)
+        restoreNotificationRefresh(this, refreshIfOverdue = true)
+        ReminderScheduler(this).reconcile()
     }
 
     private fun openExactAlarmSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val appUri = Uri.fromParts("package", packageName, null)
-            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appUri))
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null)))
     }
 }
 
 @Composable
-fun AppUI(onEnableDailyRefresh: (() -> Unit)? = null) {
+fun AppUI(
+    onEnableExactRefresh: (() -> Unit)? = null,
+    reminderLink: Uri? = null,
+    onLinkHandled: () -> Unit = {},
+) {
+    ReminderNavigation(reminderLink, onLinkHandled, onEnableExactRefresh) { summary, openReminders, openLog ->
+        Home(onEnableExactRefresh, summary, openReminders, openLog)
+    }
+}
+
+@Composable
+private fun Home(onEnableExactRefresh: (() -> Unit)?, summary: String, openReminders: () -> Unit, openLog: () -> Unit) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val historyStore = remember(context) { NotificationHistory(context) }
     var history by remember(historyStore) { mutableStateOf(historyStore.read()) }
     var cleanupSettings by remember(historyStore) { mutableStateOf(historyStore.cleanupSettings()) }
-    var showNotificationLog by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -132,173 +117,118 @@ fun AppUI(onEnableDailyRefresh: (() -> Unit)? = null) {
             history = historyStore.read()
         },
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            NotificationForm(onEnableDailyRefresh) { title, content ->
+        NotificationForm(
+            onEnableExactRefresh, summary, openReminders,
+            openLog = {
+                focusManager.clearFocus()
+                openLog()
+            },
+            openHistory = {
+                focusManager.clearFocus()
+                history = historyStore.read()
+                scope.launch { drawerState.open() }
+            },
+            onSubmit = { title, content ->
                 historyStore.add(title, content)
                 sendNotification(context, title, content)
-            }
-            Row(
-                modifier = Modifier
-                    .align(AbsoluteAlignment.TopRight)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.Absolute.Right,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = {
-                    focusManager.clearFocus()
-                    showNotificationLog = true
-                }) {
-                    Icon(painterResource(R.drawable.ic_notification_log), contentDescription = "日志")
-                }
-                IconButton(onClick = {
-                    focusManager.clearFocus()
-                    history = historyStore.read()
-                    scope.launch { drawerState.open() }
-                }) {
-                    Icon(painterResource(R.drawable.ic_history), contentDescription = "历史")
-                }
-            }
-        }
+            },
+        )
     }
 
-    if (showNotificationLog) {
-        NotificationLogDialog(onDismiss = { showNotificationLog = false })
-    }
 }
 
 @Composable
 @Preview
 private fun AppUIPreview() {
-    AppUI()
+    NotificationNotificationTheme { AppUI() }
 }
 
 @Composable
-private fun NotificationForm(onEnableDailyRefresh: (() -> Unit)?, onSubmit: (String, String) -> Unit) {
+private fun NotificationForm(
+    onEnableExactRefresh: (() -> Unit)?,
+    summary: String,
+    openReminders: () -> Unit,
+    openLog: () -> Unit,
+    openHistory: () -> Unit,
+    onSubmit: (String, String) -> Unit,
+) {
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
+    val focus = LocalFocusManager.current
+    var title by rememberSaveable { mutableStateOf(read(context, TITLE_KEY)) }
+    var content by rememberSaveable { mutableStateOf(read(context, CONTENT_KEY)) }
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy((-32).dp),
     ) {
+        Column(Modifier.fillMaxWidth().background(LocalHeaderColor.current), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.note), null, Modifier.size(34.dp), tint = Color.White)
+                Text(
+                    "Noti Noci", Modifier.weight(1f).padding(start = 7.dp),
+                    style = MaterialTheme.typography.headlineSmall, color = Color.White,
+                    letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold,
+                )
+                IconButton(onClick = openLog) {
+                    Icon(painterResource(R.drawable.ic_notification_log), "通知日志", tint = Color.White)
+                }
+                IconButton(onClick = openHistory) {
+                    Icon(painterResource(R.drawable.ic_history), "历史记录", tint = Color.White)
+                }
+            }
+            NightSky()
+        }
         Column(
-            modifier = Modifier
-                .height(42.dp)
-                .fillMaxWidth(),
+            Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = "Noti Noci",
-                fontWeight = FontWeight.Bold,
-                style = TextStyle(fontSize = 30.sp),
-                fontFamily = FontFamily.SansSerif
-            )
-        }
-        Spacer(modifier = Modifier.height(60.dp))
-        Column {
-            var title by remember { mutableStateOf(TextFieldValue(read(context, TITLE_KEY))) }
-            var content by remember { mutableStateOf(TextFieldValue(read(context, CONTENT_KEY))) }
-            OutlinedCard(
-                modifier = Modifier
-                    .fillMaxHeight(0.8f)
-                    .fillMaxWidth(0.9f)
-            ) {
-                Spacer(modifier = Modifier.height(30.dp))
-                Row(
-                    Modifier
-                        .padding(start = 30.dp, end = 30.dp)
-                        .fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = title, onValueChange = { newText -> title = newText },
-                        label = { Text("标题") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = null
-                            )
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(15.dp))
-                Row(
-                    Modifier
-                        .padding(start = 30.dp, end = 30.dp)
-                        .fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = content, onValueChange = { newText -> content = newText },
-                        label = { Text("内容") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Create,
-                                contentDescription = null
-                            )
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(15.dp))
-                Row(
-                    modifier = Modifier
-                        .padding(start = 30.dp, end = 30.dp)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            title = TextFieldValue("")
-                            content = TextFieldValue("")
+            Panel {
+                Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 20.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Notifications, null, Modifier.size(19.dp), tint = colors.primary)
+                        Text(
+                            "常驻通知", Modifier.weight(1f).padding(start = 6.dp),
+                            style = MaterialTheme.typography.titleSmall, color = colors.primary,
+                        )
+                        TextButton(onClick = {
+                            focus.clearFocus()
+                            title = ""
+                            content = ""
                             clearNotification(context)
-                        }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Clear,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "清除", fontWeight = FontWeight.Bold)
-                        }
+                        }) { Text("清除", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
                     }
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Spacer(Modifier.height(8.dp))
+                    NoteField(title, { title = it }, "通知标题", title = true)
+                    NoteField(content, { content = it }, "添加通知内容…", minLines = 3)
+                    Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            focusManager.clearFocus()
-                            onSubmit(title.text, content.text)
+                            focus.clearFocus()
+                            onSubmit(title, content)
                         },
-                        enabled = title.text.isNotEmpty() || content.text.isNotEmpty()
+                        enabled = title.isNotBlank() || content.isNotBlank(),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = colors.primaryContainer,
+                            disabledContentColor = colors.onPrimaryContainer,
+                        ),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "确定", fontWeight = FontWeight.Bold)
-                        }
+                        Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text("发送通知")
                     }
                 }
-                if (onEnableDailyRefresh != null) {
-                    TextButton(
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = onEnableDailyRefresh,
-                    ) {
-                        Text("授权精确闹钟，开启早上 8 点刷新")
-                    }
-                }
-                Spacer(modifier = Modifier.height(20.dp))
+            }
+            ReminderShortcut(summary, openReminders)
+            if (onEnableExactRefresh != null) {
+                SettingLink("允许精确提醒，减少刷新延迟", onEnableExactRefresh)
             }
         }
     }

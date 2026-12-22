@@ -33,6 +33,10 @@ internal class NotificationLog(context: Context) {
         Log.i(TAG, message)
     }
 
+    fun clear() = synchronized(lock) {
+        preferences.edit { remove(ENTRIES_KEY) }
+    }
+
     fun observe(onChange: (List<NotificationLogEntry>) -> Unit): () -> Unit {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == ENTRIES_KEY) onChange(read())

@@ -20,6 +20,12 @@ android {
         }
     }
 
+    signingConfigs.named("debug") {
+        // Keep local updates compatible across SDK homes and Gradle cache cleanups.
+        val localKey = File(System.getProperty("user.home"), ".android/noti-noci-debug.keystore")
+        if (localKey.isFile) storeFile = localKey
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -35,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -110,20 +107,20 @@ internal fun HistoryCard(entry: HistoryEntry, now: State<ZonedDateTime>, onDelet
             }
         }
 
-        OutlinedCard(
+        Panel(
             modifier = Modifier
                 .fillMaxWidth()
                 .absoluteOffset { IntOffset(swipe.requireOffset().roundToInt(), 0) },
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (entry.title.isNotEmpty()) {
                     CopyableHistoryText(entry.title, "标题", MaterialTheme.typography.titleMedium)
                 }
                 if (entry.content.isNotEmpty()) {
-                    CopyableHistoryText(entry.content, "内容", MaterialTheme.typography.bodyMedium)
+                    CopyableHistoryText(entry.content, "内容", MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant))
                 }
                 HistoryTimestamp(entry.createdAt, now)
             }
@@ -153,19 +150,19 @@ private fun HistoryTimestamp(createdAt: Long, now: State<ZonedDateTime>) {
     }
     val relative = formatHistoryRelativeTime(time, displayTime)
     val absolute = remember(time) { formatHistoryAbsoluteTime(time) }
-    val absoluteTimeColor = if (isSystemInDarkTheme()) Color(0xFF999999) else Color(0xFF666666)
+    val absoluteTimeColor = MaterialTheme.colorScheme.onSurfaceVariant
     val label = remember(relative, absolute, absoluteTimeColor) {
         buildAnnotatedString {
             append(relative)
-            append('\u00A0') // Keep the opening parenthesis next to the relative time.
+            append("  ·  ")
             withStyle(SpanStyle(color = absoluteTimeColor)) {
-                append("($absolute)")
+                append(absolute)
             }
         }
     }
     Text(
         text = label,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = MaterialTheme.colorScheme.primary,
     )
 }

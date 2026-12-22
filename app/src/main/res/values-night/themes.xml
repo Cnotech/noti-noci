@@ -1,0 +1,17 @@
+<resources>
+    <color name="screen_background">#0E1928</color>
+    <color name="app_accent">#AACBFF</color>
+    <color name="header_background">#192F50</color>
+    <style name="Theme.NotificationNotification" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/app_accent</item>
+        <item name="android:statusBarColor">@color/header_background</item>
+        <item name="android:navigationBarColor">@color/screen_background</item>
+        <item name="android:windowBackground">@color/screen_background</item>
+        <item name="android:datePickerDialogTheme">@style/NotiDialog</item>
+        <item name="android:timePickerDialogTheme">@style/NotiDialog</item>
+        <item name="android:alertDialogTheme">@style/NotiDialog</item>
+    </style>
+    <style name="NotiDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/app_accent</item>
+    </style>
+</resources>

@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.NotificationNotification" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.NotificationNotification" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/app_accent</item>
+        <item name="android:statusBarColor">@color/header_background</item>
+        <item name="android:navigationBarColor">@color/screen_background</item>
+        <item name="android:windowBackground">@color/screen_background</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:datePickerDialogTheme">@style/NotiDialog</item>
+        <item name="android:timePickerDialogTheme">@style/NotiDialog</item>
+        <item name="android:alertDialogTheme">@style/NotiDialog</item>
+    </style>
+    <style name="NotiDialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/app_accent</item>
+    </style>
 </resources>
